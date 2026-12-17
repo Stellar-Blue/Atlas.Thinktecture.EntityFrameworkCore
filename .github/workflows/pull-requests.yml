@@ -11,17 +11,54 @@ permissions:
 jobs:
   pull-requests:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HEAD_MSG: ${{ github.event.head_commit.message }}
+      COMMIT_SHA: ${{ github.sha }}
+      COMMIT_AUTHOR: ${{ github.event.head_commit.author.username }}
+      PUSHER: ${{ github.event.sender.login }}
+      BRANCH: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Build PR title and body
+        id: meta
+        run: |
+          # First line of the commit message, minus any trailing PR reference like "- #793" or "(#793)"
+          SUBJECT="$(printf '%s' "$HEAD_MSG" | head -n1)"
+          SUBJECT="$(printf '%s' "$SUBJECT" | sed -E 's/[[:space:]]*[-–]?[[:space:]]*\(?#[0-9]+\)?[[:space:]]*$//')"
+          AUTHOR="${COMMIT_AUTHOR:-$PUSHER}"
+          {
+            echo "subject=$SUBJECT"
+            echo "author=$AUTHOR"
+            echo "body<<EOF"
+            echo "Last commit by: @$AUTHOR"
+            echo "Commit: $COMMIT_SHA"
+            echo ""
+            echo "$HEAD_MSG"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: pull-request-main
-        uses: diillson/auto-pull-request@v1.0.1
-        with:
-          destination_branch: "main"
-          pr_title: "[Main] ${{ github.event.head_commit.message }}"
-          pr_draft: true
+        env:
+          SUBJECT: ${{ steps.meta.outputs.subject }}
+          AUTHOR: ${{ steps.meta.outputs.author }}
+          BODY: ${{ steps.meta.outputs.body }}
+        run: |
+          EXISTING=$(gh pr list --head "$BRANCH" --base master --state open --json number --jq '.[].number')
+          if [ -z "$EXISTING" ]; then
+            gh pr create --draft --base master --head "$BRANCH" \
+              --title "[Main] [$AUTHOR] $SUBJECT" --body "$BODY"
+          fi
+
       - name: pull-request-qa
-        uses: diillson/auto-pull-request@v1.0.1
-        with:
-          destination_branch: "deployment-qa"
-          pr_title: "[QA] ${{ github.event.head_commit.message }}"
-          pr_draft: true
+        env:
+          SUBJECT: ${{ steps.meta.outputs.subject }}
+          AUTHOR: ${{ steps.meta.outputs.author }}
+          BODY: ${{ steps.meta.outputs.body }}
+        run: |
+          EXISTING=$(gh pr list --head "$BRANCH" --base deployment-qa --state open --json number --jq '.[].number')
+          if [ -z "$EXISTING" ]; then
+            gh pr create --draft --base deployment-qa --head "$BRANCH" \
+              --title "[QA] [$AUTHOR] $SUBJECT" --body "$BODY"
+          fi
